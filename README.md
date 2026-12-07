@@ -4,8 +4,6 @@ Hey is a lightweight, local desktop assistant for Linux. Press a shortcut, enter
 
 The project is intentionally designed as a safe action router. Requests are processed on the local machine, and the model is never given access to a shell or an arbitrary command runner.
 
-![Quick-entry bar](docs/quick-bar.png)
-
 ## Example requests
 
 ```text
