@@ -309,6 +309,6 @@ The tests do not require Ollama or a graphical desktop session.
 
 ## License
 
-Hey is distributed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+Hey is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE), with additional terms for internal business use and commercial exploitation.
 
-The software may be used freely for personal use, hobby projects, research, education, and other permitted noncommercial purposes. Selling the software or using it in a commercial product or paid service requires separate permission from the licensor.
+Organizations may use and modify Hey for their own internal operations, including installing it on employee devices, even when those operations are commercial. Without separate written permission, they may not otherwise monetize Hey, including by selling or licensing it, charging for access, providing paid hosted access, or bundling it into a paid product or service. The additional terms in the LICENSE file control if they conflict with the PolyForm terms.
