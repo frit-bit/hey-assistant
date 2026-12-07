@@ -6,8 +6,6 @@ The project is intentionally designed as a safe action router. Requests are proc
 
 > **Platform support:** Hey is designed and tested as a Linux desktop application. It will not work as-is on Windows or macOS. Some components and actions also depend on X11/XWayland, GTK 3, systemd, PipeWire, and Linux desktop utilities.
 
-![Quick-entry bar](docs/quick-bar.png)
-
 ## Example requests
 
 ```text
