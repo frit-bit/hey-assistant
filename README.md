@@ -59,4 +59,8 @@ then bind `hey-popup` to a global shortcut (KDE: System Settings → Shortcuts).
 ## todo
 
 - try FunctionGemma as the router
-- voice trigger ("hey assistant")
+- voice trigger
+
+## license
+
+[PolyForm Noncommercial 1.0.0](LICENSE). free for personal use, hobby projects, research, and other noncommercial stuff. selling it or using it in a paid product/service needs separate permission.
