@@ -4,6 +4,8 @@ Hey is a lightweight, local desktop assistant for Linux. Press a shortcut, enter
 
 The project is intentionally designed as a safe action router. Requests are processed on the local machine, and the model is never given access to a shell or an arbitrary command runner.
 
+![Quick-entry bar](docs/quick-bar.png)
+
 ## Example requests
 
 ```text
@@ -148,13 +150,42 @@ The quick-entry window has the following behavior:
 
 ## Requirements
 
-- Linux
-- Python 3.10 or newer
+Hey requires a Linux desktop environment and is not currently cross-platform.
+
+### Required platform and software
+
+- A Linux distribution with Python 3.10 or newer
 - Ollama running locally
-- A JSON-schema-capable, tool-capable Ollama model
-- GTK 3 and PyGObject for `hey-quick`
+- A JSON-schema-capable Ollama model, such as `qwen2.5:3b`
+- GTK 3 and PyGObject for the graphical quick-entry interface
 - `libnotify` for `notify-send`
 - YAD for results that exceed the notification size
+- X11 or XWayland for window positioning
+
+Hey uses Linux-specific desktop integration and system commands. The application launcher may not appear, the quick-entry window may not position correctly, or individual actions may be unavailable on distributions or desktops that do not provide the required services.
+
+The project has been designed primarily for Linux environments that use the same desktop technologies as KDE Plasma. It is not supported on Windows or macOS.
+
+### Desktop service requirements
+
+The quick-entry interface and popup script require:
+
+- GTK 3 with PyGObject
+- X11 or XWayland
+- a desktop notification service
+- YAD for the expandable result window
+
+Individual actions require the following Linux utilities or services:
+
+| Feature | Required software or service |
+|---|---|
+| Timers | `systemd-run`, a running user systemd instance, and `notify-send` |
+| Volume control | PipeWire and `wpctl` |
+| Media control | `playerctl` |
+| Quick-entry bar | GTK 3, PyGObject, and X11/XWayland |
+| Desktop notifications | `notify-send` and `libnotify` |
+| Long responses | YAD |
+| Application discovery | Linux `.desktop` application launcher files |
 
 Optional utilities:
 
