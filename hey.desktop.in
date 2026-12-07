@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Hey
+Comment=Quick local assistant
+Exec=@PREFIX@/hey-popup
+Type=Application
+Terminal=false
+StartupNotify=true

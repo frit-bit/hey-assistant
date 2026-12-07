@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# popup input for `hey`: bound to a global shortcut, also in the app launcher.
+HERE="$(dirname "$(readlink -f "$0")")"
+HEY="$HERE/hey"
+QUICK="$HERE/hey-quick"
+tag="string:x-canonical-private-synchronous:hey"
+
+# x11 (XWayland) so the bar can place itself top-centre; Wayland ignores window moves
+q=$(GDK_BACKEND=x11 "$QUICK" 2>/dev/null) || exit 0
+q="${q#"${q%%[![:space:]]*}"}"   # trim leading space
+q="${q%"${q##*[![:space:]]}"}"   # trim trailing space
+[ -z "$q" ] && exit 0
+
+notify-send -a hey -t 1500 -h "$tag" "hey" "thinking…"
+out=$("$HEY" "$q" 2>&1)
+out=${out:-done}
+
+if [ "${#out}" -gt 300 ]; then   # long answers don't fit in a notification
+  printf '%s\n' "$out" | yad --text-info --title="hey" --width=640 --height=320 --wrap \
+      --button="gtk-close:0" 2>/dev/null
+else
+  notify-send -a hey -t 7000 -h "$tag" "hey" "$out"
+fi

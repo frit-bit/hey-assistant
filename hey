@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""hey - tiny local assistant. The model only PICKS actions as JSON;
+this script validates them against a whitelist and runs them. No arbitrary shell.
+
+usage: hey [--dry] <request>     e.g. hey open discord and open steam
+       hey --apps                list every app it can launch
+env:   HEY_MODEL (default qwen2.5:3b), HEY_OLLAMA (default http://127.0.0.1:11434)
+"""
+import configparser, difflib, glob, json, os, re, shlex, shutil, subprocess, sys
+import urllib.error, urllib.parse, urllib.request, webbrowser
+
+OLLAMA = os.environ.get("HEY_OLLAMA", "http://127.0.0.1:11434")
+MODEL = os.environ.get("HEY_MODEL", "qwen2.5:3b")
+
+# --- app discovery: every launcher (.desktop file) on the system that doesn't need root ---
+APP_DIRS = ["~/.local/share/applications", "/usr/local/share/applications", "/usr/share/applications",
+            "~/.local/share/flatpak/exports/share/applications", "/var/lib/flatpak/exports/share/applications"]
+ROOT_HINTS = ("pkexec", "sudo", "gksu", "kdesu", "kdesudo")
+ELEVATING = ("gparted", "firewall-config", "reflector-simple", "eos-update", "eos-quickstart")  # apps that ask for root themselves
+ALIASES = {"browser": "firefox", "terminal": "konsole", "files": "dolphin", "file manager": "dolphin",
+           "settings": "system settings", "vscode": "code", "vs code": "code"}  # your own shortcuts
+_apps = None
+
+def load_apps():
+    """returns {lowercase name: (display name, command)}"""
+    global _apps
+    if _apps is not None: return _apps
+    apps = {}
+    for d in APP_DIRS:
+        for f in sorted(glob.glob(os.path.join(os.path.expanduser(d), "*.desktop"))):
+            try:
+                cp = configparser.ConfigParser(interpolation=None, strict=False)
+                cp.optionxform = str
+                cp.read(f, encoding="utf-8")
+                e = cp["Desktop Entry"]
+                if e.get("Type") != "Application" or e.get("NoDisplay") == "true" or e.get("Hidden") == "true": continue
+                exe = e.get("Exec", "")
+                if not exe or any(h in exe for h in ROOT_HINTS + ELEVATING): continue
+                cmd = [re.sub(r"%[a-zA-Z]", "", a) for a in shlex.split(exe) if not a.startswith("@@")]
+                cmd = [a for a in cmd if a]
+                if not cmd: continue
+                if e.get("Terminal") == "true": cmd = ["konsole", "-e"] + cmd
+                name = e.get("Name", "").strip()
+                stem = os.path.basename(f)[:-8].split(".")[-1]
+                for key in {name.lower(), stem.lower()} - {""}:
+                    apps.setdefault(key, (name or stem, cmd))
+            except Exception:
+                continue
+    _apps = apps
+    return apps
+
+def _lookup(apps, q):
+    q = ALIASES.get(q, q)
+    if q in apps: return apps[q]
+    for pool in ([n for n in apps if n.startswith(q)], [n for n in apps if q in n]):
+        if pool: return apps[min(pool, key=len)]
+    close = difflib.get_close_matches(q, list(apps), n=1, cutoff=0.7)
+    return apps[close[0]] if close else None
+
+def find_app(query):
+    apps = load_apps()
+    q = re.sub(r"\(.*", "", query.lower())          # models sometimes tack on "(or specify...)" junk
+    q = re.sub(r"[^\w\s+.-]", " ", q)
+    words = q.split()
+    if not words: return None
+    # try the whole thing first, then shorter word groups ("proiton vpn" typos, extra words around the name)
+    for n in range(len(words), 0, -1):
+        for i in range(len(words) - n + 1):
+            chunk = " ".join(words[i:i + n])
+            if n == 1 and len(chunk) < 3: continue
+            hit = _lookup(apps, chunk)
+            if hit: return hit
+    return None
+
+# --- actions ---
+# launcher wrappers whose name says nothing about the app, and processes close_app must never signal
+WRAPPERS = {"env", "sh", "bash", "zsh", "fish", "dash", "konsole", "xterm", "uxterm", "python", "python3",
+            "xdg-open", "java", "node", "wine", "gamemoderun", "snap"}
+NEVER_CLOSE = {"hey", "hey-popup", "hey-quick", "systemd", "plasmashell", "kwin_wayland", "kwin_x11",
+               "xwayland", "dbus-daemon", "sddm"}
+
+def close_target(cmd):
+    """-> ("flatpak", app id) | ("proc", exact process name) | None when we can't tell which process IS the app"""
+    parts = list(cmd)
+    if os.path.basename(parts[0]) == "flatpak":
+        ids = [a for a in parts[parts.index("run") + 1:] if not a.startswith("-")] if "run" in parts else []
+        return ("flatpak", ids[0]) if ids else None
+    while parts and (os.path.basename(parts[0]) in WRAPPERS or parts[0].startswith("-") or re.match(r"\w+=", parts[0])):
+        parts.pop(0)                       # "konsole -e btop" -> btop, "env X=1 app" -> app
+    if not parts or "$" in parts[0]: return None
+    name = os.path.basename(parts[0])
+    return None if len(name) < 3 or name.lower() in NEVER_CLOSE else ("proc", name)
+
+def close_app(arg, minutes, reply):
+    hit = find_app(arg)
+    if not hit: return f"couldn't find an app called '{arg}' to close"
+    name, cmd = hit
+    target = close_target(cmd)
+    if not target: return f"not closing {name}: can't tell which process is the app (could take other stuff down with it)"
+    kind, ident = target
+    # exact process-name match, only your own processes. never `pkill -f`: that matches whole command lines
+    cmdline = ["flatpak", "kill", ident] if kind == "flatpak" else ["pkill", "-xi", "-u", str(os.getuid()), ident[:15]]
+    ok = subprocess.run(cmdline, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    return f"closing {name}" if ok else f"couldn't find a running instance of {name}"
+
+def run(cmd):
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+def open_app(arg, minutes, reply):
+    hit = find_app(arg)
+    if not hit: return f"couldn't find an app called '{arg}' (try: hey --apps)"
+    name, cmd = hit
+    if not shutil.which(cmd[0]): return f"{name}: {cmd[0]} isn't installed or isn't runnable"
+    run(cmd); return f"opening {name}"
+
+def open_url(arg, minutes, reply):
+    if "." not in arg and find_app(arg): return open_app(arg, minutes, reply)  # small models sometimes mislabel apps as urls
+    url = arg if arg.startswith(("http://", "https://")) else "https://" + arg
+    webbrowser.open(url); return f"opening {url}"
+
+def web_search(arg, minutes, reply):
+    webbrowser.open("https://duckduckgo.com/?q=" + urllib.parse.quote(arg)); return f"searching: {arg}"
+
+def timer(arg, minutes, reply):
+    secs = int(max(1, min(float(minutes), 1440)) * 60)
+    if re.fullmatch(r"(minutes?\s*)?[\d.]+\s*(minutes?|mins?|hours?|hrs?|seconds?|secs?)?", arg.strip().lower()): arg = ""  # model put the duration in arg
+    run(["systemd-run", "--user", f"--on-active={secs}s", "notify-send", "timer", arg or "time's up"])
+    return f"timer set for {secs // 60}m {secs % 60}s"
+
+def volume(arg, minutes, reply):
+    pct = max(0, min(int("".join(c for c in arg if c.isdigit()) or 0), 100))
+    run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"]); return f"volume {pct}%"
+
+def media(arg, minutes, reply):
+    if arg not in ("play-pause", "next", "previous"): return f"bad media command '{arg}'"
+    if not shutil.which("playerctl"): return "playerctl isn't installed (yay -S playerctl)"
+    run(["playerctl", arg]); return f"media: {arg}"
+
+def sysinfo(arg, minutes, reply):
+    if arg == "disk":
+        u = shutil.disk_usage("/"); return f"/ : {u.free // 2**30} GiB free of {u.total // 2**30} GiB"
+    if arg == "ram":
+        m = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
+        return f"RAM: {m['MemAvailable'] // 1024} MiB available of {m['MemTotal'] // 1024} MiB"
+    if arg == "gpu_temp":
+        for f in glob.glob("/sys/class/drm/card*/device/hwmon/hwmon*/temp1_input"):
+            return f"GPU: {int(open(f).read()) / 1000:.0f}°C"
+        return "couldn't read GPU temp"
+    if arg == "uptime":
+        return subprocess.run(["uptime", "-p"], capture_output=True, text=True).stdout.strip()
+    return f"unknown sysinfo '{arg}'"
+
+def chat(arg, minutes, reply): return reply or arg
+
+ACTIONS = {"open_app": open_app, "close_app": close_app, "open_url": open_url, "web_search": web_search, "timer": timer,
+           "volume": volume, "media": media, "sysinfo": sysinfo, "chat": chat}
+
+SYSTEM = """You route requests for a Linux desktop assistant. Return a list of actions, in order,
+one action per thing the user asked for ("open discord and open steam" = two actions).
+open_app: arg = the app name as the user said it
+close_app: arg = the app name to close
+open_url: arg = a website address
+web_search: ONLY when the user says search/google/look up. arg = search query
+timer: minutes = number, arg = what to be reminded about (not the duration)
+volume: arg = number 0-100
+media: arg = play-pause | next | previous
+sysinfo: arg = disk | ram | gpu_temp | uptime
+chat: questions and conversation. Answer directly in reply.
+Examples:
+"open discord and open steam" -> open_app discord; open_app steam
+"close discord" -> close_app discord
+"set a timer for 5 minutes to stretch and open firefox" -> timer (minutes 5, arg "stretch"); open_app firefox
+"what is the capital of france" -> chat (reply "Paris.")
+"google arch wiki" -> web_search "arch wiki"
+Unused fields: arg "", minutes 0, reply ""."""
+
+ITEM = {"type": "object", "required": ["action", "arg", "minutes", "reply"], "properties": {
+    "action": {"type": "string", "enum": list(ACTIONS)}, "arg": {"type": "string"},
+    "minutes": {"type": "integer", "minimum": 0, "maximum": 1440}, "reply": {"type": "string"}}}
+SCHEMA = {"type": "object", "required": ["actions"], "properties": {
+    "actions": {"type": "array", "minItems": 1, "maxItems": 5, "items": ITEM}}}
+
+def ask_model(text):
+    body = {"model": MODEL, "stream": False, "think": False, "format": SCHEMA, "keep_alive": "10m",
+            "options": {"temperature": 0},
+            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}]}
+    req = urllib.request.Request(f"{OLLAMA}/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.loads(json.load(r)["message"]["content"])["actions"]
+
+def parse_duration(text):
+    """small models botch numbers, so read the duration from the user's own words"""
+    t = text.lower()
+    if "half an hour" in t or "half hour" in t: return 30
+    if re.search(r"\ban hour\b", t): return 60
+    total, found = 0.0, False
+    for n, unit in re.findall(r"(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b", t):
+        found = True
+        total += float(n) * (60 if unit[0] == "h" else 1 if unit[0] == "m" else 1 / 60)
+    return total if found else None
+
+def main():
+    args = sys.argv[1:]
+    if "--apps" in args:
+        for name in sorted({n for n, _ in load_apps().values()}, key=str.lower): print(name)
+        return
+    dry = "--dry" in args
+    text = " ".join(a for a in args if a != "--dry").strip()
+    if not text: sys.exit("usage: hey [--dry] <request>   |   hey --apps")
+    try:
+        actions = ask_model(text)
+    except urllib.error.URLError:
+        sys.exit("can't reach Ollama, is it running?")
+    except (ValueError, KeyError) as e:
+        sys.exit(f"model returned junk: {e}")
+    timers = [a for a in actions if a.get("action") == "timer"]
+    if len(timers) == 1 and parse_duration(text):  # one timer: trust the user's words over the model's math
+        timers[0]["minutes"] = parse_duration(text)
+    for a in actions:
+        if dry: print(f"[dry] {a}"); continue
+        try:
+            print(ACTIONS[a["action"]](a["arg"], a["minutes"], a["reply"]))
+        except Exception as e:
+            print(f"{a.get('action')} failed: {e}")
+
+if __name__ == "__main__":
+    main()
