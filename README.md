@@ -4,6 +4,8 @@ Hey is a lightweight, local desktop assistant for Linux. Press a shortcut, enter
 
 The project is intentionally designed as a safe action router. Requests are processed on the local machine, and the model is never given access to a shell or an arbitrary command runner.
 
+> **Platform support:** Hey is designed and tested as a Linux desktop application. It will not work as-is on Windows or macOS. Some components and actions also depend on X11/XWayland, GTK 3, systemd, PipeWire, and Linux desktop utilities.
+
 ![Quick-entry bar](docs/quick-bar.png)
 
 ## Example requests
