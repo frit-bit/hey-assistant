@@ -1,6 +1,10 @@
 # hey
 
-tiny local desktop assistant. type (or pop up a quick-entry bar) → a small local LLM picks actions as JSON → a whitelist runs them. no arbitrary shell, ever.
+tiny local desktop assistant. hit a shortcut, type what you want, and a small local LLM (runs on your own machine through Ollama, nothing leaves it) turns it into actions.
+
+![quick-entry bar](docs/quick-bar.png)
+
+**the design rule:** the model never runs anything. it only *picks* actions as JSON, constrained by a schema. the script validates each one against a fixed whitelist and runs it. there is no action that executes arbitrary shell, so a confused (or manipulated) model can't do anything outside that list.
 
 ```
 hey open discord and open steam
@@ -55,6 +59,14 @@ then bind `hey-popup` to a global shortcut (KDE: System Settings → Shortcuts).
 | `HEY_MODEL` | `qwen2.5:3b` |
 | `HEY_OLLAMA` | `http://127.0.0.1:11434` |
 | `HEY_PLACEHOLDER`, `HEY_WIDTH`, `HEY_TIMEOUT`, `HEY_TOP` | quick-bar look/behavior, see top of `hey-quick` |
+
+## tests
+
+```
+python3 -m unittest discover -s tests -v
+```
+
+covers duration parsing, fuzzy app matching (typos, aliases, model junk), the close-app safety logic, input clamping, and a check that the whitelist, JSON schema and system prompt can't drift out of sync. no Ollama or desktop needed.
 
 ## todo
 
